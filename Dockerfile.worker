@@ -1,0 +1,20 @@
+FROM node:20-alpine
+
+RUN apk add --no-cache ffmpeg python3 make g++ libc6-compat
+
+WORKDIR /app
+
+COPY package.json package-lock.json* ./
+RUN npm ci
+
+COPY prisma ./prisma
+RUN npx prisma generate
+
+COPY . .
+
+RUN mkdir -p /app/data /tmp/ffmpeg
+
+ENV NODE_ENV=production
+ENV WORKER_CONCURRENCY=5
+
+CMD ["npx", "tsx", "src/workers/index.ts"]

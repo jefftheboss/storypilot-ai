@@ -1,0 +1,82 @@
+# Render Blueprint — StoryPilot AI
+# https://render.com/docs/blueprint-spec
+
+services:
+  - type: web
+    name: storypilot-web
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: NEXTAUTH_URL
+        sync: false
+      - key: NEXTAUTH_SECRET
+        generateValue: true
+      - key: MINIO_ENDPOINT
+        sync: false
+      - key: MINIO_PORT
+        value: "443"
+      - key: MINIO_USE_SSL
+        value: "true"
+      - key: MINIO_REGION
+        value: auto
+      - key: MINIO_ACCESS_KEY
+        sync: false
+      - key: MINIO_SECRET_KEY
+        sync: false
+      - key: MINIO_BUCKET
+        value: storypilot-assets
+      - key: MINIO_PUBLIC_URL
+        sync: false
+      - key: WORKER_CONCURRENCY
+        value: "2"
+
+  - type: worker
+    name: storypilot-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile.worker
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromService:
+          type: web
+          name: storypilot-web
+          envVarKey: DATABASE_URL
+      - key: REDIS_URL
+        fromService:
+          type: web
+          name: storypilot-web
+          envVarKey: REDIS_URL
+      - key: MINIO_ENDPOINT
+        fromService:
+          type: web
+          name: storypilot-web
+          envVarKey: MINIO_ENDPOINT
+      - key: MINIO_PORT
+        value: "443"
+      - key: MINIO_USE_SSL
+        value: "true"
+      - key: MINIO_ACCESS_KEY
+        fromService:
+          type: web
+          name: storypilot-web
+          envVarKey: MINIO_ACCESS_KEY
+      - key: MINIO_SECRET_KEY
+        fromService:
+          type: web
+          name: storypilot-web
+          envVarKey: MINIO_SECRET_KEY
+      - key: MINIO_BUCKET
+        value: storypilot-assets
+      - key: WORKER_CONCURRENCY
+        value: "2"
+
+# Add Neon Postgres and Upstash Redis URLs manually in Render dashboard.
+# See docs/CLOUD-DEPLOY.md for full setup.

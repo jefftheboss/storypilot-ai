@@ -1,0 +1,88 @@
+# StoryPilot AI — Lite infrastructure (no AI, no monitoring)
+# Use for local dev on modest PCs: postgres + redis + minio only (~1–2 GB RAM)
+#
+#   docker compose -f docker-compose.lite.yml up -d
+#
+# Run the app locally: npm run dev  &&  npm run worker:lite
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: storypilot
+      POSTGRES_PASSWORD: storypilot_secret
+      POSTGRES_DB: storypilot
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U storypilot -d storypilot"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - storypilot
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    mem_limit: 192m
+    cpus: 0.5
+    networks:
+      - storypilot
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: storypilot
+      MINIO_ROOT_PASSWORD: storypilot_secret_key
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
+    networks:
+      - storypilot
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5;
+      mc alias set storypilot http://minio:9000 storypilot storypilot_secret_key;
+      mc mb storypilot/storypilot-assets --ignore-existing;
+      mc anonymous set download storypilot/storypilot-assets/public;
+      exit 0;
+      "
+    networks:
+      - storypilot
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+
+networks:
+  storypilot:
+    driver: bridge

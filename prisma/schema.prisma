@@ -1,0 +1,701 @@
+// StoryPilot AI - Complete Database Schema
+// Supports 100k+ creators with multi-account, workflows, and analytics
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== AUTH & USERS ====================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified DateTime?
+  name          String?
+  image         String?
+  passwordHash  String?
+  role          UserRole  @default(CREATOR)
+  plan          Plan      @default(FREE)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  lastLoginAt   DateTime?
+
+  accounts      Account[]
+  sessions      Session[]
+  settings      UserSettings?
+  channels      Channel[]
+  stories       Story[]
+  workflows     Workflow[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+  apiKeys       ApiKey[]
+
+  @@index([email])
+  @@index([role])
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model UserSettings {
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+  theme                 String   @default("dark")
+  defaultCategory       StoryCategory @default(MOTIVATION)
+  defaultDuration       StoryDuration @default(SIXTY_SECONDS)
+  defaultVoice          VoiceType @default(STORYTELLING)
+  autoReviewEnabled     Boolean  @default(true)
+  notificationEmail     Boolean  @default(true)
+  notificationInApp     Boolean  @default(true)
+  timezone              String   @default("UTC")
+  preferredPlatforms    Platform[] @default([YOUTUBE, TIKTOK])
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+model ApiKey {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  keyHash   String   @unique
+  lastUsed  DateTime?
+  expiresAt DateTime?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("api_keys")
+}
+
+// ==================== CHANNELS & INTEGRATIONS ====================
+
+model Channel {
+  id              String        @id @default(cuid())
+  userId          String
+  platform        Platform
+  name            String
+  externalId      String
+  handle          String?
+  avatarUrl       String?
+  accessToken     String?       @db.Text
+  refreshToken    String?       @db.Text
+  tokenExpiresAt  DateTime?
+  isConnected     Boolean       @default(true)
+  isPrimary       Boolean       @default(false)
+  subscriberCount Int           @default(0)
+  followerCount   Int           @default(0)
+  metadata        Json?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stories         Story[]
+  schedules       Schedule[]
+  uploadLogs      UploadLog[]
+  analytics       AnalyticsSnapshot[]
+  monetization    MonetizationProgress?
+
+  @@unique([platform, externalId])
+  @@index([userId])
+  @@index([platform])
+  @@map("channels")
+}
+
+// ==================== STORIES & CONTENT ====================
+
+model Story {
+  id              String          @id @default(cuid())
+  userId          String
+  channelId       String?
+  title           String
+  hook            String          @db.Text
+  script          String          @db.Text
+  emotionalPeak   String?         @db.Text
+  ending          String?         @db.Text
+  callToAction    String?
+  description     String?         @db.Text
+  hashtags        String[]
+  thumbnailText   String?
+  category        StoryCategory
+  duration        StoryDuration
+  status          StoryStatus     @default(DRAFT)
+  platform        Platform[]
+  retentionScore  Int?
+  viralityScore   Int?
+  emotionalScore  Int?
+  engagementScore Int?
+  trendId         String?
+  workflowId      String?
+  metadata        Json?
+  approvedAt      DateTime?
+  approvedBy      String?
+  rejectedAt      DateTime?
+  rejectionReason String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel         Channel?        @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  trend           Trend?          @relation(fields: [trendId], references: [id], onDelete: SetNull)
+  workflow        Workflow?       @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  versions        StoryVersion[]
+  videos          Video[]
+  thumbnails      Thumbnail[]
+  assets          Asset[]
+  schedules       Schedule[]
+  aiReviews       AiReview[]
+  captions        Caption[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([category])
+  @@index([createdAt])
+  @@map("stories")
+}
+
+model StoryVersion {
+  id        String   @id @default(cuid())
+  storyId   String
+  version   Int
+  title     String
+  hook      String   @db.Text
+  script    String   @db.Text
+  changes   Json?
+  createdBy String
+  createdAt DateTime @default(now())
+
+  story Story @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  @@unique([storyId, version])
+  @@index([storyId])
+  @@map("story_versions")
+}
+
+model AiReview {
+  id                String   @id @default(cuid())
+  storyId           String
+  retentionScore    Int
+  viralityScore     Int
+  emotionalScore    Int
+  engagementScore   Int
+  weakHooks         String[]
+  boringSections    String[]
+  repetitiveContent String[]
+  lowRetentionSegs  String[]
+  improvements      Json
+  improvedScript    String?  @db.Text
+  modelUsed         String
+  createdAt         DateTime @default(now())
+
+  story Story @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  @@index([storyId])
+  @@map("ai_reviews")
+}
+
+model Caption {
+  id        String   @id @default(cuid())
+  storyId   String
+  text      String   @db.Text
+  startTime Float
+  endTime   Float
+  style     Json?
+  createdAt DateTime @default(now())
+
+  story Story @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  @@index([storyId])
+  @@map("captions")
+}
+
+// ==================== MEDIA ASSETS ====================
+
+model Video {
+  id              String      @id @default(cuid())
+  storyId         String
+  url             String
+  storageKey      String
+  duration        Float
+  width           Int         @default(1080)
+  height          Int         @default(1920)
+  format          String      @default("mp4")
+  fileSize        BigInt?
+  voiceType       VoiceType
+  renderStatus    RenderStatus @default(PENDING)
+  renderProgress  Int         @default(0)
+  renderError     String?
+  scenes          Json?
+  audioTrack      String?
+  backgroundMusic String?
+  metadata        Json?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  story       Story       @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  schedules   Schedule[]
+  uploadLogs  UploadLog[]
+
+  @@index([storyId])
+  @@index([renderStatus])
+  @@map("videos")
+}
+
+model Thumbnail {
+  id         String   @id @default(cuid())
+  storyId    String
+  url        String
+  storageKey String
+  text       String?
+  variant    Int      @default(1)
+  isSelected Boolean  @default(false)
+  width      Int      @default(1280)
+  height     Int      @default(720)
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  story Story @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  @@index([storyId])
+  @@map("thumbnails")
+}
+
+model Asset {
+  id         String    @id @default(cuid())
+  storyId    String?
+  type       AssetType
+  url        String
+  storageKey String
+  fileName   String
+  mimeType   String
+  fileSize   BigInt?
+  metadata   Json?
+  createdAt  DateTime  @default(now())
+
+  story Story? @relation(fields: [storyId], references: [id], onDelete: SetNull)
+
+  @@index([storyId])
+  @@index([type])
+  @@map("assets")
+}
+
+// ==================== SCHEDULING & PUBLISHING ====================
+
+model Schedule {
+  id            String         @id @default(cuid())
+  userId        String
+  storyId       String
+  channelId     String
+  videoId       String?
+  scheduledAt   DateTime
+  publishedAt   DateTime?
+  status        ScheduleStatus @default(PENDING)
+  platform      Platform
+  externalPostId String?
+  errorMessage  String?
+  retryCount    Int            @default(0)
+  maxRetries    Int            @default(3)
+  metadata      Json?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  story   Story   @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  video   Video?  @relation(fields: [videoId], references: [id], onDelete: SetNull)
+
+  @@index([scheduledAt])
+  @@index([status])
+  @@index([channelId])
+  @@map("schedules")
+}
+
+model UploadLog {
+  id           String       @id @default(cuid())
+  channelId    String
+  videoId      String?
+  storyId      String?
+  platform     Platform
+  status       UploadStatus
+  externalId   String?
+  externalUrl  String?
+  errorMessage String?
+  requestData  Json?
+  responseData Json?
+  duration     Int?
+  createdAt    DateTime     @default(now())
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  video   Video?  @relation(fields: [videoId], references: [id], onDelete: SetNull)
+
+  @@index([channelId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("upload_logs")
+}
+
+// ==================== TRENDS ====================
+
+model Trend {
+  id              String       @id @default(cuid())
+  keyword         String
+  source          TrendSource
+  category        StoryCategory?
+  score           Int
+  viralityPrediction Int?
+  volume          Int?
+  growthRate      Float?
+  relatedKeywords String[]
+  contentIdeas    String[]
+  recommendations Json?
+  fetchedAt       DateTime     @default(now())
+  expiresAt       DateTime?
+  metadata        Json?
+
+  stories Story[]
+
+  @@index([keyword])
+  @@index([score])
+  @@index([fetchedAt])
+  @@map("trends")
+}
+
+// ==================== ANALYTICS ====================
+
+model AnalyticsSnapshot {
+  id              String   @id @default(cuid())
+  channelId       String
+  date            DateTime @db.Date
+  views           BigInt   @default(0)
+  watchTimeMinutes BigInt  @default(0)
+  subscribers     Int      @default(0)
+  followers       Int      @default(0)
+  likes           BigInt   @default(0)
+  comments        BigInt   @default(0)
+  shares          BigInt   @default(0)
+  engagementRate  Float    @default(0)
+  ctr             Float    @default(0)
+  avgRetention    Float    @default(0)
+  estimatedRevenue Float   @default(0)
+  shortsViews     BigInt   @default(0)
+  metadata        Json?
+  createdAt       DateTime @default(now())
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, date])
+  @@index([channelId])
+  @@index([date])
+  @@map("analytics_snapshots")
+}
+
+model MonetizationProgress {
+  id                    String   @id @default(cuid())
+  channelId             String   @unique
+  platform              Platform
+  subscriberCount       Int      @default(0)
+  subscriberTarget      Int      @default(1000)
+  watchHours            Float    @default(0)
+  watchHoursTarget      Float    @default(4000)
+  shortsViews           BigInt   @default(0)
+  followerCount         Int      @default(0)
+  followerTarget        Int      @default(10000)
+  isMonetized           Boolean  @default(false)
+  monetizedAt           DateTime?
+  forecastDate          DateTime?
+  milestones            Json?
+  updatedAt             DateTime @updatedAt
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@map("monetization_progress")
+}
+
+// ==================== WORKFLOWS & AUTOMATION ====================
+
+model Workflow {
+  id          String         @id @default(cuid())
+  userId      String
+  name        String
+  description String?
+  isActive    Boolean        @default(true)
+  trigger     WorkflowTrigger
+  conditions  Json
+  actions     Json
+  lastRunAt   DateTime?
+  runCount    Int            @default(0)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stories   Story[]
+  executions WorkflowExecution[]
+
+  @@index([userId])
+  @@index([isActive])
+  @@map("workflows")
+}
+
+model WorkflowExecution {
+  id         String                  @id @default(cuid())
+  workflowId String
+  status     WorkflowExecutionStatus
+  trigger    Json
+  steps      Json
+  result     Json?
+  error      String?
+  startedAt  DateTime                @default(now())
+  completedAt DateTime?
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([workflowId])
+  @@index([status])
+  @@map("workflow_executions")
+}
+
+// ==================== NOTIFICATIONS & AUDIT ====================
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  data      Json?
+  isRead    Boolean          @default(false)
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  resource  String
+  resourceId String?
+  details   Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ==================== QUEUE JOBS ====================
+
+model QueueJob {
+  id          String      @id @default(cuid())
+  queueName   String
+  jobId       String
+  jobType     String
+  status      JobStatus   @default(WAITING)
+  payload     Json
+  result      Json?
+  error       String?
+  attempts    Int         @default(0)
+  maxAttempts Int         @default(3)
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime    @default(now())
+
+  @@index([queueName, status])
+  @@index([jobType])
+  @@map("queue_jobs")
+}
+
+// ==================== ENUMS ====================
+
+enum UserRole {
+  CREATOR
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum Plan {
+  FREE
+  STARTER
+  PRO
+  ENTERPRISE
+}
+
+enum Platform {
+  YOUTUBE
+  TIKTOK
+}
+
+enum StoryCategory {
+  HORROR
+  MYSTERY
+  TRUE_CRIME
+  MOTIVATION
+  BUSINESS
+  HISTORICAL
+  TECHNOLOGY
+  RELATIONSHIPS
+  INSPIRATIONAL
+  LIFE_LESSONS
+  AI_STORIES
+  REDDIT_STYLE
+}
+
+enum StoryDuration {
+  THIRTY_SECONDS
+  SIXTY_SECONDS
+  NINETY_SECONDS
+  THREE_MINUTES
+}
+
+enum StoryStatus {
+  DRAFT
+  GENERATING
+  AI_REVIEW
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  SCHEDULED
+  PUBLISHING
+  PUBLISHED
+  FAILED
+}
+
+enum VoiceType {
+  MALE
+  FEMALE
+  DOCUMENTARY
+  STORYTELLING
+  MOTIVATIONAL
+}
+
+enum RenderStatus {
+  PENDING
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum AssetType {
+  IMAGE
+  AUDIO
+  VIDEO
+  MUSIC
+  FONT
+  OTHER
+}
+
+enum ScheduleStatus {
+  PENDING
+  QUEUED
+  PROCESSING
+  PUBLISHED
+  FAILED
+  CANCELLED
+}
+
+enum UploadStatus {
+  PENDING
+  UPLOADING
+  SUCCESS
+  FAILED
+}
+
+enum TrendSource {
+  GOOGLE_TRENDS
+  YOUTUBE
+  REDDIT
+  HASHTAG
+  KEYWORD
+}
+
+enum WorkflowTrigger {
+  TREND_SCORE
+  SCHEDULE
+  MANUAL
+  STORY_APPROVED
+  ANALYTICS_THRESHOLD
+}
+
+enum WorkflowExecutionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum NotificationType {
+  RENDER_COMPLETED
+  STORY_GENERATED
+  UPLOAD_COMPLETED
+  UPLOAD_FAILED
+  REVIEW_REQUIRED
+  MONETIZATION_MILESTONE
+  WORKFLOW_COMPLETED
+  SYSTEM
+}
+
+enum JobStatus {
+  WAITING
+  ACTIVE
+  COMPLETED
+  FAILED
+  DELAYED
+}

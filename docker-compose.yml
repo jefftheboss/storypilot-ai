@@ -1,0 +1,255 @@
+# Profiles: lite (infra), ai (Ollama/SD/TTS), monitoring, app (containers)
+# Lite local dev:  docker compose --profile lite up -d
+# Full stack:      docker compose --profile lite --profile ai --profile monitoring --profile app up -d
+
+services:
+  # ==================== APPLICATION ====================
+  app:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=postgresql://storypilot:storypilot_secret@postgres:5432/storypilot?schema=public
+      - REDIS_URL=redis://redis:6379
+      - MINIO_ENDPOINT=minio
+      - MINIO_PORT=9000
+      - MINIO_ACCESS_KEY=storypilot
+      - MINIO_SECRET_KEY=storypilot_secret_key
+      - MINIO_BUCKET=storypilot-assets
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - STABLE_DIFFUSION_URL=http://stable-diffusion:7860
+      - COQUI_TTS_URL=http://coqui-tts:5002
+      - FFMPEG_PATH=/usr/bin/ffmpeg
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    volumes:
+      - app_data:/app/data
+    restart: unless-stopped
+    networks:
+      - storypilot
+
+  worker:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=postgresql://storypilot:storypilot_secret@postgres:5432/storypilot?schema=public
+      - REDIS_URL=redis://redis:6379
+      - MINIO_ENDPOINT=minio
+      - MINIO_PORT=9000
+      - MINIO_ACCESS_KEY=storypilot
+      - MINIO_SECRET_KEY=storypilot_secret_key
+      - MINIO_BUCKET=storypilot-assets
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - STABLE_DIFFUSION_URL=http://stable-diffusion:7860
+      - COQUI_TTS_URL=http://coqui-tts:5002
+      - FFMPEG_PATH=/usr/bin/ffmpeg
+      - WORKER_CONCURRENCY=5
+    depends_on:
+      - postgres
+      - redis
+      - minio
+    volumes:
+      - worker_data:/app/data
+      - ffmpeg_cache:/tmp/ffmpeg
+    restart: unless-stopped
+    networks:
+      - storypilot
+
+  # ==================== DATABASE ====================
+  postgres:
+    profiles: [lite]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: storypilot
+      POSTGRES_PASSWORD: storypilot_secret
+      POSTGRES_DB: storypilot
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U storypilot -d storypilot"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - storypilot
+
+  # ==================== CACHE & QUEUE ====================
+  redis:
+    profiles: [lite]
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - storypilot
+
+  # ==================== OBJECT STORAGE ====================
+  minio:
+    profiles: [lite]
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: storypilot
+      MINIO_ROOT_PASSWORD: storypilot_secret_key
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    restart: unless-stopped
+    networks:
+      - storypilot
+
+  minio-init:
+    profiles: [lite]
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5;
+      mc alias set storypilot http://minio:9000 storypilot storypilot_secret_key;
+      mc mb storypilot/storypilot-assets --ignore-existing;
+      mc anonymous set download storypilot/storypilot-assets/public;
+      exit 0;
+      "
+    networks:
+      - storypilot
+
+  # ==================== AI SERVICES ====================
+  ollama:
+    profiles: [ai]
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+    networks:
+      - storypilot
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  ollama-init:
+    profiles: [ai]
+    image: ollama/ollama:latest
+    depends_on:
+      - ollama
+    entrypoint: >
+      /bin/sh -c "
+      sleep 10;
+      ollama pull llama3;
+      ollama pull mistral;
+      exit 0;
+      "
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+    networks:
+      - storypilot
+
+  stable-diffusion:
+    profiles: [ai]
+    image: ghcr.io/ai-dock/stable-diffusion-webui:latest-cuda
+    ports:
+      - "7860:7860"
+    volumes:
+      - sd_models:/models
+      - sd_output:/output
+    environment:
+      - CLI_ARGS=--api --xformers
+    restart: unless-stopped
+    networks:
+      - storypilot
+
+  coqui-tts:
+    profiles: [ai]
+    image: ghcr.io/coqui-ai/tts:latest
+    ports:
+      - "5002:5002"
+    volumes:
+      - tts_models:/root/.local/share/tts
+    restart: unless-stopped
+    networks:
+      - storypilot
+
+  # ==================== MONITORING ====================
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    restart: unless-stopped
+    networks:
+      - storypilot
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:latest
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=storypilot_admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    networks:
+      - storypilot
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  ollama_data:
+  sd_models:
+  sd_output:
+  tts_models:
+  prometheus_data:
+  grafana_data:
+  app_data:
+  worker_data:
+  ffmpeg_cache:
+
+networks:
+  storypilot:
+    driver: bridge
