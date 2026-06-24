@@ -4,17 +4,18 @@ import prisma from "@/lib/db";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  let database: "connected" | "disconnected" = "disconnected";
+
   try {
     await prisma.$queryRaw`SELECT 1`;
-    return NextResponse.json({
-      status: "ok",
-      timestamp: new Date().toISOString(),
-      database: "connected",
-    });
+    database = "connected";
   } catch {
-    return NextResponse.json(
-      { status: "degraded", database: "disconnected" },
-      { status: 503 }
-    );
+    // App can still be healthy before DATABASE_URL is linked or migrated.
   }
+
+  return NextResponse.json({
+    status: database === "connected" ? "ok" : "degraded",
+    timestamp: new Date().toISOString(),
+    database,
+  });
 }

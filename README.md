@@ -49,6 +49,8 @@ Run StoryPilot entirely online and open it from **any phone or laptop** in the b
 
 **Full guide:** [docs/CLOUD-DEPLOY.md](docs/CLOUD-DEPLOY.md)
 
+**Neon/Upstash won't load? (MTN, ISP blocks):** use [docs/MTN-RAILWAY-DEPLOY.md](docs/MTN-RAILWAY-DEPLOY.md) — Postgres + Redis inside Railway only.
+
 Quick summary:
 1. Push repo to GitHub
 2. Create Neon + Upstash + R2 (free accounts)
